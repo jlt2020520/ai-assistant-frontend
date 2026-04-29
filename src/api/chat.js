@@ -1,23 +1,27 @@
 import axios from 'axios'
 
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
+
 const API = axios.create({
-  baseURL: import.meta.env.VITE_API_URL,
+  baseURL: API_URL,
   timeout: 30000
 })
 
-export const sendMessage = (message, stream = false) => {
-  return API.post('/chat', null, {
-    params: {message, stream}
-  })
+// 普通请求
+export const sendMessage = async (message) => {
+  const response = await API.post(`/chat?message=${encodeURIComponent(message)}&stream=false`)
+  return response.data
 }
-
-export const resetChat = () => API.post('/reset')
 
 // 流式请求：使用 fetch + ReadableStream
 export const sendMessageStream = async (message, onChunk) => {
-  const response = await fetch(`${import.meta.env.VITE_API_URL}/chat?message=${encodeURIComponent(message)}&stream=true`, {
+  const response = await fetch(`${API_URL}/chat?message=${encodeURIComponent(message)}&stream=true`, {
     method: 'POST'
   })
+
+  if (!response.ok) {
+    throw new Error(`HTTP error! status: ${response.status}`)
+  }
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -26,28 +30,38 @@ export const sendMessageStream = async (message, onChunk) => {
     const { done, value } = await reader.read()
     if (done) break
 
-    const chunk = decoder.decode(value)
-    // 处理 "data: xxx\n\n" 格式
+    const chunk = decoder.decode(value, { stream: true })
+    // 解析 SSE 格式：data: xxx\n\n
     const lines = chunk.split('\n')
     for (const line of lines) {
       if (line.startsWith('data: ')) {
-        onChunk(line.slice(6))
+        const data = line.slice(6)  // 去掉 "data: "
+        onChunk(data)
       }
     }
   }
 }
 
-// 文件上传
-export const uploadFile = (file) => {
+// 获取文件列表
+export const getFiles = async () => {
+  const response = await API.get('/files')
+  return response.data
+}
+
+// 上传文件
+export const uploadFile = async (file) => {
   const formData = new FormData()
   formData.append('file', file)
-  
-  return API.post('/upload', formData, {
+  const response = await API.post('/upload', formData, {
     headers: {
       'Content-Type': 'multipart/form-data'
     }
   })
+  return response.data
 }
 
-// 获取文件列表
-export const getFiles = () => API.get('/files')
+// 重置对话
+export const resetChat = async () => {
+  const response = await API.post('/reset')
+  return response.data
+}
