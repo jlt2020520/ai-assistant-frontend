@@ -26,17 +26,24 @@ export const sendMessageStream = async (message, onChunk) => {
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
 
+  let buffer = ''
   while (true) {
     const { done, value } = await reader.read()
     if (done) break
 
-    const chunk = decoder.decode(value, { stream: true })
-    // 解析 SSE 格式：data: xxx\n\n
-    const lines = chunk.split('\n')
-    for (const line of lines) {
-      if (line.startsWith('data: ')) {
-        const data = line.slice(6)  // 去掉 "data: "
-        onChunk(data)
+    buffer += decoder.decode(value, { stream: true })
+    
+    // SSE 消息以 \n\n 分隔
+    const parts = buffer.split('\n\n')
+    buffer = parts.pop() || ''  // 保留未完整的部分
+    
+    for (const part of parts) {
+      const lines = part.split('\n')
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          const data = line.slice(6)  // 去掉 "data: "
+          if (data) onChunk(data)
+        }
       }
     }
   }
