@@ -7,7 +7,7 @@ import Chat from './components/Chat.vue'
 <template>
   <header>
     <div class="wrapper">
-      <header>
+      <header class="title">
         <h1>🤖 AI 助手</h1>
         <p>基于 LangChain + Vue 3 + FastAPI</p>
       </header>
@@ -20,6 +20,10 @@ import Chat from './components/Chat.vue'
 header {
   line-height: 1.5;
   max-height: 100vh;
+}
+
+.title {
+  padding: 0 16px;
 }
 
 .logo {

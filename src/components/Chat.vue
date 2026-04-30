@@ -33,37 +33,53 @@
         <div class="avatar" v-if="msg.role === 'ai'">🤖</div>
         <div class="message-content">
           <div class="bubble" :class="{ 'streaming': loading && index === messages.length - 1 && msg.role === 'ai' }">
-            {{ msg.content }}
+            <span v-html="msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content"></span>
             <span v-if="loading && index === messages.length - 1 && msg.role === 'ai'" class="cursor">|</span>
           </div>
         </div>
         <div class="avatar" v-if="msg.role === 'user'">👤</div>
       </div>
     </div>
+  </div>
 
-    <!-- 输入区 -->
-    <div class="input-area">
-      <div class="input-wrapper">
-        <input v-model="input" @keyup.enter="send" placeholder="输入消息..." :disabled="loading" type="text" />
-        <button @click="send" :disabled="loading || !input.trim()" class="send-btn">
-          <svg v-if="!loading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
-          </svg>
-          <span v-else class="spinner"></span>
-        </button>
-      </div>
-      <button @click="reset" class="reset-btn" title="清空对话">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+  <!-- 输入区 -->
+  <div class="input-area">
+    <div class="input-wrapper">
+      <input ref="inputRef" v-model="input" @keyup.enter="send" placeholder="输入消息..." :disabled="loading" type="text" />
+      <button @click="send" :disabled="loading || !input.trim()" class="send-btn">
+        <svg v-if="!loading" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
         </svg>
+        <span v-else class="spinner"></span>
       </button>
     </div>
+    <button @click="reset" class="reset-btn" title="清空对话">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+      </svg>
+    </button>
   </div>
 </template>
 
 <script setup>
-import { ref, nextTick, onMounted } from 'vue'
+import { ref, nextTick, onMounted, computed } from 'vue'
+import { marked } from 'marked'
 import { sendMessageStream, resetChat, uploadFile, getFiles } from '../api/chat.js'
+
+// 配置 marked
+marked.setOptions({
+  breaks: true,
+  gfm: true
+})
+
+// 预处理文本：确保换行符正确显示
+const renderMarkdown = (text) => {
+  if (!text) return ''
+  console.log('text', text)
+  // 先将 \n 替换为 <br> 标签，再用 marked 解析 Markdown
+  const withBreaks = text.replace(/\n/g, '<br>')
+  return marked.parse(withBreaks)
+}
 
 const messages = ref([
   { role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }
@@ -71,6 +87,7 @@ const messages = ref([
 const input = ref('')
 const loading = ref(false)
 const messagesRef = ref(null)
+const inputRef = ref(null)
 const fileInput = ref(null)
 const uploading = ref(false)
 const files = ref([])
@@ -135,6 +152,10 @@ const send = async () => {
   }
 
   loading.value = false
+  // 请求结束后聚焦输入框
+  nextTick(() => {
+    inputRef.value?.focus()
+  })
 }
 
 const reset = async () => {
@@ -291,6 +312,7 @@ const scrollToBottom = () => {
   overflow-y: auto;
   padding: 24px;
   background: #f8f9fa;
+  padding-bottom: 100px;
 }
 
 .message-row {
@@ -366,6 +388,9 @@ const scrollToBottom = () => {
 
 /* ===== 输入区域 ===== */
 .input-area {
+  position: fixed;
+  bottom: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   padding: 20px 24px;
@@ -495,5 +520,156 @@ input::placeholder {
 
 .messages::-webkit-scrollbar-thumb:hover {
   background: #9ca3af;
+}
+
+/* ===== Markdown 渲染样式（DeepSeek 风格） ===== */
+/* 标题样式 - DeepSeek 风格 */
+.bubble :deep(h1),
+.bubble :deep(h2),
+.bubble :deep(h3),
+.bubble :deep(h4) {
+  margin: 20px 0 14px 0;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1f2937;
+  border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 8px;
+}
+
+.bubble :deep(h1) {
+  font-size: 22px;
+  color: #111827;
+}
+
+.bubble :deep(h2) {
+  font-size: 19px;
+  color: #1f2937;
+}
+
+.bubble :deep(h3) {
+  font-size: 17px;
+  color: #374151;
+}
+
+/* 段落样式 */
+.bubble :deep(p) {
+  margin: 12px 0;
+  line-height: 1.8;
+  color: #374151;
+}
+
+/* 第一个段落不加上边距 */
+.bubble :deep(p:first-child) {
+  margin-top: 0;
+}
+
+/* 最后一个段落不加下边距 */
+.bubble :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+/* 粗体样式 - DeepSeek 紫色强调 */
+.bubble :deep(strong) {
+  font-weight: 600;
+  color: #5856d6;
+  background: linear-gradient(120deg, rgba(88, 86, 214, 0.1) 0%, rgba(88, 86, 214, 0.1) 100%);
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.bubble :deep(em) {
+  font-style: italic;
+  color: #6b7280;
+}
+
+/* 列表样式 */
+.bubble :deep(ul),
+.bubble :deep(ol) {
+  margin: 14px 0;
+  padding-left: 28px;
+}
+
+.bubble :deep(li) {
+  margin: 8px 0;
+  line-height: 1.7;
+  color: #374151;
+}
+
+.bubble :deep(ul) {
+  list-style-type: disc;
+}
+
+.bubble :deep(ul ul) {
+  list-style-type: circle;
+}
+
+.bubble :deep(ol) {
+  list-style-type: decimal;
+}
+
+.bubble :deep(code) {
+  background: #f3f4f6;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: 'Consolas', 'Monaco', monospace;
+  font-size: 14px;
+  color: #dc2626;
+}
+
+.bubble :deep(pre) {
+  background: #1f2937;
+  padding: 16px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+
+.bubble :deep(pre code) {
+  background: transparent;
+  color: #e5e7eb;
+  padding: 0;
+}
+
+.bubble :deep(blockquote) {
+  border-left: 4px solid #667eea;
+  margin: 12px 0;
+  padding: 8px 16px;
+  background: #f9fafb;
+  border-radius: 0 8px 8px 0;
+  color: #4b5563;
+}
+
+.bubble :deep(a) {
+  color: #667eea;
+  text-decoration: none;
+  border-bottom: 1px dashed #667eea;
+}
+
+.bubble :deep(a:hover) {
+  border-bottom: 1px solid #667eea;
+}
+
+.bubble :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+
+.bubble :deep(th),
+.bubble :deep(td) {
+  padding: 8px 12px;
+  border: 1px solid #e5e7eb;
+  text-align: left;
+}
+
+.bubble :deep(th) {
+  background: #f9fafb;
+  font-weight: 600;
+}
+
+.bubble :deep(hr) {
+  border: none;
+  border-top: 1px solid #e5e7eb;
+  margin: 16px 0;
 }
 </style>

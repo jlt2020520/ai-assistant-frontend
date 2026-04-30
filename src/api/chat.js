@@ -22,7 +22,6 @@ export const sendMessageStream = async (message, onChunk) => {
   if (!response.ok) {
     throw new Error(`HTTP error! status: ${response.status}`)
   }
-
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
 
