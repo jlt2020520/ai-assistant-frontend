@@ -1,7 +1,12 @@
-<script setup lang="ts">
+<script setup>
 import { RouterLink, RouterView } from 'vue-router'
 import HelloWorld from './components/HelloWorld.vue'
 import Chat from './components/Chat.vue'
+import { ref, onMounted } from 'vue'
+const chatLoaded = ref(false)
+onMounted(() => {
+  chatLoaded.value = true
+})
 </script>
 
 <template>
@@ -11,7 +16,8 @@ import Chat from './components/Chat.vue'
         <h1>🤖 AI 助手</h1>
         <p>基于 LangChain + Vue 3 + FastAPI</p>
       </header>
-      <Chat />
+      <Chat v-if="chatLoaded" />
+      <div v-else class="loading">加载中...</div>
     </div>
   </header>
 </template>

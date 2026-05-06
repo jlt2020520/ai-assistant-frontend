@@ -1,11 +1,28 @@
 <template>
   <div class="chat-wrapper">
-    <!-- 头部 -->
+    <!-- 头部添加导出按钮 -->
     <div class="chat-header">
       <div class="avatar">🤖</div>
       <div class="info">
         <h3>AI 助手</h3>
         <span class="status">在线</span>
+      </div>
+      <!-- 导出按钮 -->
+      <div class="header-actions">
+        <button @click="showExportMenu = !showExportMenu" class="export-btn" title="导出对话">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          导出
+        </button>
+        <!-- 导出格式下拉菜单 -->
+        <div v-if="showExportMenu" class="export-menu">
+          <button @click="exportChat('markdown')">导出为 Markdown</button>
+          <button @click="exportChat('json')">导出为 JSON</button>
+          <button @click="exportChat('txt')">导出为 TXT</button>
+        </div>
       </div>
     </div>
 
@@ -27,18 +44,37 @@
       </div>
     </div>
 
-    <!-- 消息列表 -->
+    <!-- 消息列表 - 使用虚拟滚动（消息超过100条时） -->
     <div class="messages" ref="messagesRef">
-      <div v-for="(msg, index) in messages" :key="index" :class="['message-row', msg.role]">
-        <div class="avatar" v-if="msg.role === 'ai'">🤖</div>
-        <div class="message-content">
-          <div class="bubble" :class="{ 'streaming': loading && index === messages.length - 1 && msg.role === 'ai' }">
-            <span v-html="msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content"></span>
-            <span v-if="loading && index === messages.length - 1 && msg.role === 'ai'" class="cursor">|</span>
+      <!-- 普通渲染（消息少于100条） -->
+      <template v-if="messages.length < 100">
+        <div v-for="(msg, index) in messages" :key="index" :class="['message-row', msg.role]">
+          <div class="avatar" v-if="msg.role === 'ai'">🤖</div>
+          <div class="message-content">
+            <div class="bubble" :class="{ 'streaming': loading && index === messages.length - 1 && msg.role === 'ai' }">
+              <span v-html="msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content"></span>
+              <span v-if="loading && index === messages.length - 1 && msg.role === 'ai'" class="cursor">|</span>
+            </div>
           </div>
+          <div class="avatar" v-if="msg.role === 'user'">👤</div>
         </div>
-        <div class="avatar" v-if="msg.role === 'user'">👤</div>
-      </div>
+      </template>
+
+      <!-- 虚拟滚动（消息超过100条） -->
+      <RecycleScroller v-else class="virtual-scroller" :items="messages" :item-size="60" key-field="id"
+        v-slot="{ item, index }">
+        <div :class="['message-row', item.role]">
+          <div class="avatar" v-if="item.role === 'ai'">🤖</div>
+          <div class="message-content">
+            <div class="bubble"
+              :class="{ 'streaming': loading && index === messages.length - 1 && item.role === 'ai' }">
+              <span v-html="item.role === 'ai' ? renderMarkdown(item.content) : item.content"></span>
+              <span v-if="loading && index === messages.length - 1 && item.role === 'ai'" class="cursor">|</span>
+            </div>
+          </div>
+          <div class="avatar" v-if="item.role === 'user'">👤</div>
+        </div>
+      </RecycleScroller>
     </div>
   </div>
 
@@ -52,6 +88,7 @@
         </svg>
         <span v-else class="spinner"></span>
       </button>
+      <VoiceInput @text="handleVoiceInput" @error="handleVoiceError" />
     </div>
     <button @click="reset" class="reset-btn" title="清空对话">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -62,35 +99,92 @@
 </template>
 
 <script setup>
-import { ref, nextTick, onMounted, computed } from 'vue'
+import { watch, ref, nextTick, onMounted, computed, onUnmounted } from 'vue'
 import { marked } from 'marked'
-import { sendMessageStream, resetChat, uploadFile, getFiles } from '../api/chat.js'
+import { sendMessageStream, resetChat, uploadFile, getFiles, getConversationHistory, clearConversation, getSessionId } from '../api/chat.js'
+import VoiceInput from './VoiceInput.vue'
+import { exportConversation } from '../utils/export.js'
 
+import { RecycleScroller } from 'vue-virtual-scroller'
+import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 // 配置 marked
 marked.setOptions({
   breaks: true,
   gfm: true
 })
-
-// 预处理文本：确保换行符正确显示
-const renderMarkdown = (text) => {
-  if (!text) return ''
-  console.log('text', text)
-  // 先将 \n 替换为 <br> 标签，再用 marked 解析 Markdown
-  const withBreaks = text.replace(/\n/g, '<br>')
-  return marked.parse(withBreaks)
-}
-
-const messages = ref([
-  { role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }
-])
+// ========== 1. 响应式状态定义 ==========
+const messages = ref([])
 const input = ref('')
 const loading = ref(false)
+const sessionId = ref('')
 const messagesRef = ref(null)
 const inputRef = ref(null)
 const fileInput = ref(null)
 const uploading = ref(false)
 const files = ref([])
+const showExportMenu = ref(false)
+
+// ========== 2. 工具函数 ==========
+// 预处理文本：确保换行符正确显示
+const renderMarkdown = (text) => {
+  if (!text) return ''
+  const withBreaks = text.replace(/\n/g, '<br>')
+  return marked.parse(withBreaks)
+}
+
+// 滚动到底部
+const scrollToBottom = () => {
+  nextTick(() => {
+    if (messagesRef.value) {
+      messagesRef.value.scrollTop = messagesRef.value.scrollHeight
+    }
+  })
+}
+
+// 为消息添加唯一ID（虚拟滚动需要）
+const addMessageId = (msgs) => {
+  return msgs.map((m, idx) => ({
+    ...m,
+    id: `${m.role}-${idx}-${Date.now()}`
+  }))
+}
+
+// 清理旧消息（保留最近100条）
+const cleanupOldMessages = () => {
+  if (messages.value.length > 150) {
+    messages.value = messages.value.slice(-100)
+  }
+}
+
+// ========== 3. 初始化方法 ==========
+// 初始化会话ID
+const initSession = async () => {
+  let savedSessionId = localStorage.getItem('chat_session_id')
+  if (!savedSessionId) {
+    savedSessionId = await getSessionId()
+    localStorage.setItem('chat_session_id', savedSessionId)
+  }
+  sessionId.value = savedSessionId
+}
+
+// 加载对话历史
+const loadConversationHistory = async () => {
+  if (!sessionId.value) return
+  try {
+    const data = await getConversationHistory(sessionId.value, 50)
+    if (data.messages && data.messages.length > 0) {
+      messages.value = data.messages.map(m => ({
+        role: m.role,
+        content: m.content
+      }))
+    } else {
+      messages.value = [{ role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
+    }
+  } catch (err) {
+    console.error('加载对话历史失败:', err)
+    messages.value = [{ role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
+  }
+}
 
 // 加载文件列表
 const loadFiles = async () => {
@@ -114,60 +208,102 @@ const handleFileUpload = async (event) => {
       alert(res.data.error)
     } else {
       alert(res.data.message)
-      await loadFiles() // 刷新文件列表
+      await loadFiles()
     }
   } catch (err) {
     alert('上传失败: ' + err.message)
   }
   uploading.value = false
-  // 清空 input 以便可以重复选择同一文件
   event.target.value = ''
 }
 
-onMounted(() => {
-  loadFiles()
-})
+// 清空对话
+const reset = async () => {
+  if (sessionId.value) {
+    try {
+      await clearConversation(sessionId.value)
+    } catch (err) {
+      console.error('清空对话历史失败:', err)
+    }
+  }
+  messages.value = [{ role: 'ai', content: '对话已重置，有什么可以帮你的？' }]
+  const newSessionId = await getSessionId()
+  sessionId.value = newSessionId
+  localStorage.setItem('chat_session_id', newSessionId)
+}
 
+// ========== 4. 事件处理方法 ==========
+// 导出对话
+const exportChat = (format) => {
+  const success = exportConversation(messages.value, format)
+  if (success) {
+    showExportMenu.value = false
+    alert(`已导出为 ${format.toUpperCase()} 格式`)
+  }
+}
+
+// 点击外部关闭菜单
+const closeExportMenu = (e) => {
+  if (!e.target.closest('.header-actions')) {
+    showExportMenu.value = false
+  }
+}
+
+// 处理语音输入
+const handleVoiceInput = (text) => {
+  input.value = text
+  send()
+}
+
+const handleVoiceError = (error) => {
+  alert(error)
+}
+
+// ========== 5. 核心交互方法 ==========
+// 发送消息
 const send = async () => {
   if (!input.value.trim() || loading.value) return
 
-  // 添加用户消息
   messages.value.push({ role: 'user', content: input.value })
   const userMsg = input.value
   input.value = ''
   loading.value = true
 
-  // 添加空的 AI 消息占位
   const aiMessageIndex = messages.value.length
   messages.value.push({ role: 'ai', content: '' })
 
   try {
-    // 使用流式接口：逐字接收
-    await sendMessageStream(userMsg, (chunk) => {
+    await sendMessageStream(userMsg, async (chunk) => {
       messages.value[aiMessageIndex].content += chunk
+      await nextTick()
       scrollToBottom()
-    })
+    }, sessionId.value)
   } catch (err) {
     messages.value[aiMessageIndex].content = '抱歉，服务出错了'
   }
 
   loading.value = false
-  // 请求结束后聚焦输入框
   nextTick(() => {
     inputRef.value?.focus()
   })
 }
 
-const reset = async () => {
-  await resetChat()
-  messages.value = [{ role: 'ai', content: '对话已重置，有什么可以帮你的？' }]
-}
-
-const scrollToBottom = () => {
-  nextTick(() => {
-    messagesRef.value.scrollTop = messagesRef.value.scrollHeight
+// ========== 6. 生命周期钩子 ==========
+onMounted(() => {
+  loadFiles()
+  document.addEventListener('click', closeExportMenu)
+  initSession().then(() => {
+    loadConversationHistory()
   })
-}
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', closeExportMenu)
+})
+// ========== 7. 监听器 ==========
+watch(messages, () => {
+  cleanupOldMessages()
+}, { deep: true })
 </script>
 
 <style scoped>
@@ -182,6 +318,86 @@ const scrollToBottom = () => {
   border-radius: 20px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
   overflow: hidden;
+}
+
+.header-actions {
+  position: relative;
+  margin-left: auto;
+}
+
+/**
+ * 虚拟滚动器样式
+ * 
+ * 使用 vue-virtual-scroller 实现高性能长列表渲染
+ * 只渲染可见区域的消息，大幅提升性能（支持万条消息不卡顿）
+ */
+.virtual-scroller {
+  height: 100%;
+  overflow-y: auto;
+}
+
+/**
+ * 消息行样式
+ * 
+ * 虚拟滚动需要固定或最小高度，以便计算滚动位置
+ * min-height: 60px 与 item-size="60" 对应
+ */
+.message-row {
+  min-height: 60px;
+  padding: 8px 0;
+}
+
+.export-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.3s;
+}
+
+.export-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.export-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.export-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  overflow: hidden;
+  z-index: 100;
+  min-width: 160px;
+}
+
+.export-menu button {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  text-align: left;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 14px;
+  color: #374151;
+  transition: background 0.2s;
+}
+
+.export-menu button:hover {
+  background: #f3f4f6;
 }
 
 /* ===== 文件上传区域 ===== */
@@ -310,7 +526,7 @@ const scrollToBottom = () => {
 .messages {
   flex: 1;
   overflow-y: auto;
-  padding: 24px;
+  padding: 24px 16px;
   background: #f8f9fa;
   padding-bottom: 100px;
 }
@@ -366,13 +582,19 @@ const scrollToBottom = () => {
   border-bottom-right-radius: 4px;
 }
 
-/* 打字机光标 */
+/**
+ * 打字机光标样式
+ * 
+ * AI 回复时的闪烁光标，模拟打字机效果
+ * 使用 CSS 动画实现 1 秒周期的闪烁
+ */
 .cursor {
   animation: blink 1s infinite;
   color: #667eea;
   font-weight: 300;
 }
 
+/* 光标闪烁动画：前半段显示，后半段隐藏 */
 @keyframes blink {
 
   0%,
