@@ -49,32 +49,41 @@
       <!-- 普通渲染（消息少于100条） -->
       <template v-if="messages.length < 100">
         <div v-for="(msg, index) in messages" :key="index" :class="['message-row', msg.role]">
-          <div class="avatar" v-if="msg.role === 'ai'">🤖</div>
+          <!-- AI头像在左 -->
+          <div class="avatar ai-avatar" v-if="msg.role === 'ai'">🤖</div>
+          <!-- 消息内容 -->
           <div class="message-content">
             <div class="bubble" :class="{ 'streaming': loading && index === messages.length - 1 && msg.role === 'ai' }">
               <span v-html="msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content"></span>
               <span v-if="loading && index === messages.length - 1 && msg.role === 'ai'" class="cursor">|</span>
             </div>
           </div>
-          <div class="avatar" v-if="msg.role === 'user'">👤</div>
+          <!-- 用户头像在右 -->
+          <div class="avatar user-avatar" v-if="msg.role === 'user'">👤</div>
         </div>
       </template>
 
-      <!-- 虚拟滚动（消息超过100条） -->
-      <RecycleScroller v-else class="virtual-scroller" :items="messages" :item-size="60" key-field="id"
-        v-slot="{ item, index }">
-        <div :class="['message-row', item.role]">
-          <div class="avatar" v-if="item.role === 'ai'">🤖</div>
-          <div class="message-content">
-            <div class="bubble"
-              :class="{ 'streaming': loading && index === messages.length - 1 && item.role === 'ai' }">
-              <span v-html="item.role === 'ai' ? renderMarkdown(item.content) : item.content"></span>
-              <span v-if="loading && index === messages.length - 1 && item.role === 'ai'" class="cursor">|</span>
+      <!-- 虚拟滚动（消息超过100条） - 使用动态高度 -->
+      <DynamicScroller v-else class="virtual-scroller" :items="messages" :min-item-size="60" key-field="id">
+        <template v-slot="{ item, index, active }">
+          <DynamicScrollerItem :item="item" :active="active" :size-dependencies="[item.content]">
+            <div :class="['message-row', item.role]">
+              <!-- AI头像在左 -->
+              <div class="avatar ai-avatar" v-if="item.role === 'ai'">🤖</div>
+              <!-- 消息内容 -->
+              <div class="message-content">
+                <div class="bubble"
+                  :class="{ 'streaming': loading && index === messages.length - 1 && item.role === 'ai' }">
+                  <span v-html="item.role === 'ai' ? renderMarkdown(item.content) : item.content"></span>
+                  <span v-if="loading && index === messages.length - 1 && item.role === 'ai'" class="cursor">|</span>
+                </div>
+              </div>
+              <!-- 用户头像在右 -->
+              <div class="avatar user-avatar" v-if="item.role === 'user'">👤</div>
             </div>
-          </div>
-          <div class="avatar" v-if="item.role === 'user'">👤</div>
-        </div>
-      </RecycleScroller>
+          </DynamicScrollerItem>
+        </template>
+      </DynamicScroller>
     </div>
   </div>
 
@@ -105,7 +114,7 @@ import { sendMessageStream, resetChat, uploadFile, getFiles, getConversationHist
 import VoiceInput from './VoiceInput.vue'
 import { exportConversation } from '../utils/export.js'
 
-import { RecycleScroller } from 'vue-virtual-scroller'
+import { DynamicScroller, DynamicScrollerItem } from 'vue-virtual-scroller'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 // 配置 marked
 marked.setOptions({
@@ -116,9 +125,8 @@ marked.setOptions({
 const messages = ref([])
 const input = ref('')
 const loading = ref(false)
-const sessionId = ref('')
+const sessionId = ref('test-session-001')
 const messagesRef = ref(null)
-const inputRef = ref(null)
 const fileInput = ref(null)
 const uploading = ref(false)
 const files = ref([])
@@ -171,18 +179,19 @@ const initSession = async () => {
 const loadConversationHistory = async () => {
   if (!sessionId.value) return
   try {
-    const data = await getConversationHistory(sessionId.value, 50)
+    const data = await getConversationHistory(sessionId.value, 100)
     if (data.messages && data.messages.length > 0) {
       messages.value = data.messages.map(m => ({
+        id: m.id,
         role: m.role,
         content: m.content
       }))
     } else {
-      messages.value = [{ role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
+      messages.value = [{ id: 'msg-welcome', role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
     }
   } catch (err) {
     console.error('加载对话历史失败:', err)
-    messages.value = [{ role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
+    messages.value = [{ id: 'msg-welcome', role: 'ai', content: '你好！我是 AI 助手，有什么可以帮你的？' }]
   }
 }
 
@@ -264,13 +273,14 @@ const handleVoiceError = (error) => {
 const send = async () => {
   if (!input.value.trim() || loading.value) return
 
-  messages.value.push({ role: 'user', content: input.value })
+  const timestamp = Date.now()
+  messages.value.push({ id: `msg-user-${timestamp}`, role: 'user', content: input.value })
   const userMsg = input.value
   input.value = ''
   loading.value = true
 
   const aiMessageIndex = messages.value.length
-  messages.value.push({ role: 'ai', content: '' })
+  messages.value.push({ id: `msg-ai-${timestamp}`, role: 'ai', content: '' })
 
   try {
     await sendMessageStream(userMsg, async (chunk) => {
@@ -283,9 +293,6 @@ const send = async () => {
   }
 
   loading.value = false
-  nextTick(() => {
-    inputRef.value?.focus()
-  })
 }
 
 // ========== 6. 生命周期钩子 ==========
@@ -339,8 +346,8 @@ watch(messages, () => {
 /**
  * 消息行样式
  * 
- * 虚拟滚动需要固定或最小高度，以便计算滚动位置
- * min-height: 60px 与 item-size="60" 对应
+ * DynamicScroller 使用动态高度，自动计算每条消息的实际高度
+ * min-height 作为基础值，防止内容为空时高度为0
  */
 .message-row {
   min-height: 60px;
@@ -539,7 +546,7 @@ watch(messages, () => {
 }
 
 .message-row.user {
-  flex-direction: row-reverse;
+  justify-content: flex-end;
 }
 
 .message-row .avatar {
