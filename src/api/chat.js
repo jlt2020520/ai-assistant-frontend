@@ -105,6 +105,14 @@ export const sendMessageStream = async (message, onChunk, sessionId = '') => {
             if (parsed.text) {
               await asyncOnChunk(parsed.text)  // 调用回调显示字符
             }
+            if (parsed.mode) {
+              // 新增: 模式标签（工具调用/知识库/对话）
+              onChunk({ mode: parsed.mode })
+            }
+            if (parsed.tool_calls) {
+              // 新增: 工具调用详情
+              onChunk({ tool_calls: parsed.tool_calls })
+            }
             if (parsed.done) break  // 流结束标记
           } catch (e) {
             // 兼容旧格式（非 JSON，直接返回原始数据）

@@ -54,6 +54,17 @@
           <!-- 消息内容 -->
           <div class="message-content">
             <div class="bubble" :class="{ 'streaming': loading && index === messages.length - 1 && msg.role === 'ai' }">
+              <!-- 模式标签 -->
+              <span v-if="msg.mode && msg.role === 'ai'" class="mode-tag" :class="msg.mode">{{ msg.mode }}</span>
+              <!-- 工具调用卡片 -->
+              <div v-if="msg.toolCalls && msg.toolCalls.length > 0" class="tool-calls">
+                <div v-for="(tc, ti) in msg.toolCalls" :key="ti" class="tool-call-card">
+                  <span class="tool-name">{{ tc.tool }}</span>
+                  <span class="tool-params">{{ JSON.stringify(tc.params) }}</span>
+                  <span v-if="tc.corrected" class="tool-badge corrected">已修正</span>
+                  <span v-if="tc.retry" class="tool-badge retry">重试</span>
+                </div>
+              </div>
               <span v-html="msg.role === 'ai' ? renderMarkdown(msg.content) : msg.content"></span>
               <span v-if="loading && index === messages.length - 1 && msg.role === 'ai'" class="cursor">|</span>
             </div>
@@ -280,11 +291,21 @@ const send = async () => {
   loading.value = true
 
   const aiMessageIndex = messages.value.length
-  messages.value.push({ id: `msg-ai-${timestamp}`, role: 'ai', content: '' })
+  messages.value.push({ id: `msg-ai-${timestamp}`, role: 'ai', content: '', mode: '', toolCalls: [] })
 
   try {
     await sendMessageStream(userMsg, async (chunk) => {
-      messages.value[aiMessageIndex].content += chunk
+      // chunk 可能是字符串（文本内容）或对象（模式/工具调用）
+      if (typeof chunk === 'object') {
+        if (chunk.mode) {
+          messages.value[aiMessageIndex].mode = chunk.mode
+        }
+        if (chunk.tool_calls) {
+          messages.value[aiMessageIndex].toolCalls = chunk.tool_calls
+        }
+      } else {
+        messages.value[aiMessageIndex].content += chunk
+      }
       await nextTick()
       scrollToBottom()
     }, sessionId.value)
@@ -574,6 +595,81 @@ watch(messages, () => {
   word-wrap: break-word;
   position: relative;
   transition: all 0.3s ease;
+}
+
+/* 模式标签 */
+.mode-tag {
+  display: inline-block;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  margin-right: 6px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.mode-tag.\u5DE5\u5177\u8C03\u7528 {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.mode-tag.\u77E5\u8BC6\u5E93 {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mode-tag.\u5BF9\u8BDD {
+  background: #f0fdf4;
+  color: #166534;
+}
+
+/* 工具调用卡片 */
+.tool-calls {
+  margin-bottom: 10px;
+}
+
+.tool-call-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 4px 10px;
+  margin-right: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.tool-name {
+  font-weight: 600;
+  color: #4f46e5;
+}
+
+.tool-params {
+  color: #64748b;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.tool-badge.corrected {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.tool-badge.retry {
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .message-row.ai .bubble {
